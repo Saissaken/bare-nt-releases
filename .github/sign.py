@@ -85,6 +85,9 @@ def sign(recipe: str, secret: str) -> tuple[str, str]:
 def main() -> None:
     secret = os.environ["SIGNING_SECRET"].strip()
     need(len(secret) >= SHORTEST_SECRET and len(set(secret)) > 20, "SIGNING_SECRET is missing or too simple")
+    if sys.argv[1:] == ["key"]:  # what images need to accept versions; asking for it signs nothing
+        print(f"the public key is {sign('', secret)[1]}")
+        return
     unsigned = UPDATE / "recipe"
     recipe = unsigned.read_text()
     check(recipe)
