@@ -19,8 +19,12 @@ MAY_CHANGE = re.compile(r"VERSIONS\.md|licenses/\d{14}\.md|update/(recipe|[0-9a-
 MAY_GO = re.compile(r"licenses/\d{14}\.md|update/(\d{14}|[0-9a-f]{40})")
 SIGNED = re.compile(r"\d{14}")
 OURS = re.compile(r"\b([0-9a-f]{40}) \d+ \d+ (\d+) update$", re.MULTILINE)
-LINE = re.compile(r"(xml|piece|base) [0-9a-f]{40} \d+ \d+ \d+ (update|kept|iso \d+|rebuild [0-9a-f]{40} \d+ \d+ \d+ update)")
+FROM = r"update|kept|made|iso \d+|patch \d+|delta|new|cut \d+( \d+)+|rebuild [0-9a-f]{40} \d+ \d+ \d+ update"
+LINE = re.compile(rf"(xml|piece|base|made|engine [A-Za-z0-9.]+) [0-9a-f]{{40}} \d+ \d+ \d+ ({FROM})")
+WINDOWS = re.compile(r"windows [ -~]{1,100}")
 ISO = "https://software-static.download.prss.microsoft.com/"
+# Where the fixes of the month come from
+PATCH = re.compile(r"patch https://([a-z0-9-]+\.)+(microsoft|windowsupdate)\.com/[A-Za-z0-9._/-]+\.msu")
 SHORTEST_SECRET = 60  # letters
 HOUR = 3600
 DER_PRIVATE = bytes.fromhex("302e020100300506032b657004220420")  # what comes before an Ed25519 private key
@@ -49,9 +53,14 @@ def check(recipe: str) -> None:
     need(modes == {"100644"}, "there is something that is not a plain file")
 
     lines = recipe.splitlines()
-    need(lines[0] == "bare-nt update 1" and lines[2].startswith(f"iso {ISO}"), "the recipe starts badly")
+    need(lines[0] in ("bare-nt update 1", "bare-nt update 2"), "the recipe has a format that nobody knows")
+    need(lines[2].startswith(f"iso {ISO}"), "the ISO is not from Microsoft")
     need(re.fullmatch(r"version \d{14}", lines[1]), "the recipe has no version")
-    for line in lines[3:]:
+    start = 3
+    if lines[0].endswith("2"):  # with Microsoft's fixes of the month
+        need(PATCH.fullmatch(lines[3]) and WINDOWS.fullmatch(lines[4]), "the fixes are not from Microsoft")
+        start = 5
+    for line in lines[start:]:
         need(LINE.fullmatch(line), f"the recipe has a bad line: {line}")
 
     latest = UPDATE / "latest"
