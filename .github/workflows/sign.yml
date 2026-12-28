@@ -1,4 +1,5 @@
-# Signs the version in the `candidate` branch, and puts it in `main`, where USB sticks look for updates.
+# Signs the version in the `candidate` branch, and puts it in `nightly`, where the USB sticks in that
+# channel look for updates. `main` has the stable channel: versions that were in `nightly` before, already signed.
 # Only pushes to this repository start it. Pull requests never do, so nobody else gets near the key.
 name: Sign
 
@@ -30,5 +31,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add --all
-          git commit --quiet --amend --no-edit --reset-author
-          git push origin HEAD:main
+          # A single commit without a past: old versions leave nothing behind.
+          commit=$(git commit-tree -m "$(git log -1 --format=%s)" "$(git write-tree)")
+          git push --force-with-lease=nightly:origin/nightly origin "$commit:refs/heads/nightly"

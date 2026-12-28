@@ -1,7 +1,8 @@
 """Check the version in this folder, and sign it. It runs in the root of the repository, on the candidate branch.
 
 A version is `update/recipe`, which says how a stick puts it together, and the files that the recipe names. The
-result is `update/latest`: the recipe, with a signature. The key is never written outside the machine that runs this.
+result is `update/latest`: the recipe, with a signature. A copy in `update/VERSION` stays there when later versions
+come, so that one of them can become the stable one. The key is never written outside the machine that runs this.
 """
 
 import hashlib
@@ -14,7 +15,9 @@ import time
 from pathlib import Path
 
 UPDATE = Path("update")
-MAY_CHANGE = re.compile(r"LICENSES\.md|update/(recipe|[0-9a-f]{40})")
+MAY_CHANGE = re.compile(r"VERSIONS\.md|licenses/\d{14}\.md|update/(recipe|[0-9a-f]{40})")
+MAY_GO = re.compile(r"licenses/\d{14}\.md|update/(\d{14}|[0-9a-f]{40})")
+SIGNED = re.compile(r"\d{14}")
 OURS = re.compile(r"\b([0-9a-f]{40}) \d+ \d+ (\d+) update$", re.MULTILINE)
 LINE = re.compile(r"(xml|piece|base) [0-9a-f]{40} \d+ \d+ \d+ (update|kept|iso \d+|rebuild [0-9a-f]{40} \d+ \d+ \d+ update)")
 ISO = "https://software-static.download.prss.microsoft.com/"
@@ -38,10 +41,10 @@ def version_of(recipe: str) -> int:
 
 
 def check(recipe: str) -> None:
-    need(git("rev-parse", "HEAD~1") == git("rev-parse", "origin/main"), "it must be one commit after main")
+    need(git("rev-parse", "HEAD~1") == git("rev-parse", "origin/nightly"), "it must be one commit after nightly")
     for line in git("diff", "--name-status", "--no-renames", "HEAD~1", "HEAD").splitlines():
-        _, name = line.split("\t")
-        need(MAY_CHANGE.fullmatch(name), f"a version does not change {name}")
+        change, name = line.split("\t")
+        need((MAY_GO if change == "D" else MAY_CHANGE).fullmatch(name), f"a version does not change {name}")
     modes = {line.split()[0] for line in git("ls-tree", "-r", "HEAD", "update").splitlines()}
     need(modes == {"100644"}, "there is something that is not a plain file")
 
@@ -59,9 +62,12 @@ def check(recipe: str) -> None:
 
     sizes = {name: int(size) for name, size in OURS.findall(recipe)}
     files = {path.name: path.stat().st_size for path in UPDATE.iterdir() if path.name not in ("latest", "recipe")}
+    signed = {name for name in files if SIGNED.fullmatch(name)}
     for name, size in sizes.items():
         need(files.get(name) == size, f"{name} is missing or has another size")
-    extra = files.keys() - sizes.keys() - {name for name, _ in OURS.findall(before)}
+    named = {name for version in signed for name, _ in OURS.findall((UPDATE / version).read_text())}
+    need(named <= files.keys(), "a version that stays has lost a file")
+    extra = files.keys() - signed - named - sizes.keys()
     need(not extra, f"no recipe names these files: {sorted(extra)}")
 
 
@@ -92,7 +98,8 @@ def main() -> None:
     recipe = unsigned.read_text()
     check(recipe)
     signature, public = sign(recipe, secret)
-    (UPDATE / "latest").write_text(f"{signature}\n{recipe}")
+    for name in "latest", str(version_of(recipe)):
+        (UPDATE / name).write_text(f"{signature}\n{recipe}")
     unsigned.unlink()
     print(f"signed version {version_of(recipe)} with the key {public}")
 
