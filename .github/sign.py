@@ -1,0 +1,98 @@
+"""Check the version in this folder, and sign it. It runs in the root of the repository, on the candidate branch.
+
+A version is `update/recipe`, which says how a stick puts it together, and the files that the recipe names. The
+result is `update/latest`: the recipe, with a signature. The key is never written outside the machine that runs this.
+"""
+
+import hashlib
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+UPDATE = Path("update")
+MAY_CHANGE = re.compile(r"LICENSES\.md|update/(recipe|[0-9a-f]{40})")
+OURS = re.compile(r"\b([0-9a-f]{40}) \d+ \d+ (\d+) update$", re.MULTILINE)
+LINE = re.compile(r"(xml|piece|base) [0-9a-f]{40} \d+ \d+ \d+ (update|iso \d+|rebuild [0-9a-f]{40} \d+ \d+ \d+ update)")
+ISO = "https://software-static.download.prss.microsoft.com/"
+SHORTEST_SECRET = 60  # letters
+HOUR = 3600
+DER_PRIVATE = bytes.fromhex("302e020100300506032b657004220420")  # what comes before an Ed25519 private key
+DER_PUBLIC_SIZE = 12  # and before a public one
+
+
+def git(*command: str) -> str:
+    return subprocess.run(["git", *command], check=True, capture_output=True, text=True).stdout
+
+
+def need(condition: object, problem: str) -> None:
+    if not condition:
+        sys.exit(f"::error::{problem}")
+
+
+def version_of(recipe: str) -> int:
+    return int(re.search(r"^version (\d{14})$", recipe, re.MULTILINE)[1])
+
+
+def check(recipe: str) -> None:
+    need(git("rev-parse", "HEAD~1") == git("rev-parse", "origin/main"), "it must be one commit after main")
+    for line in git("diff", "--name-status", "--no-renames", "HEAD~1", "HEAD").splitlines():
+        _, name = line.split("\t")
+        need(MAY_CHANGE.fullmatch(name), f"a version does not change {name}")
+    modes = {line.split()[0] for line in git("ls-tree", "-r", "HEAD", "update").splitlines()}
+    need(modes == {"100644"}, "there is something that is not a plain file")
+
+    lines = recipe.splitlines()
+    need(lines[0] == "bare-nt update 1" and lines[2].startswith(f"iso {ISO}"), "the recipe starts badly")
+    need(re.fullmatch(r"version \d{14}", lines[1]), "the recipe has no version")
+    for line in lines[3:]:
+        need(LINE.fullmatch(line), f"the recipe has a bad line: {line}")
+
+    latest = UPDATE / "latest"
+    before = latest.read_text() if latest.exists() else ""
+    now = time.strftime("%Y%m%d%H%M%S", time.gmtime(time.time() + HOUR))
+    need(version_of(recipe) <= int(now), "its version is in the future, so no later one could replace it")
+    need(not before or version_of(recipe) > version_of(before), "it is not newer than the last one")
+
+    sizes = {name: int(size) for name, size in OURS.findall(recipe)}
+    files = {path.name: path.stat().st_size for path in UPDATE.iterdir() if path.name not in ("latest", "recipe")}
+    for name, size in sizes.items():
+        need(files.get(name) == size, f"{name} is missing or has another size")
+    extra = files.keys() - sizes.keys() - {name for name, _ in OURS.findall(before)}
+    need(not extra, f"no recipe names these files: {sorted(extra)}")
+
+
+def openssl(*command: str | Path) -> bytes:
+    return subprocess.run(["openssl", *command], check=True, capture_output=True).stdout
+
+
+def sign(recipe: str, secret: str) -> tuple[str, str]:
+    """The signature, and the public half of the key, which comes out of the secret and is always the same."""
+    seed = hashlib.scrypt(secret.encode(), salt=b"bare-nt updates", n=1 << 16, r=8, p=1, maxmem=1 << 27, dklen=32)
+    with tempfile.TemporaryDirectory() as folder:
+        key, text = Path(folder, "key"), Path(folder, "text")
+        key.touch(mode=0o600)
+        key.write_bytes(DER_PRIVATE + seed)
+        text.write_text(recipe)
+        public = openssl("pkey", "-inform", "DER", "-in", key, "-pubout", "-outform", "DER")[DER_PUBLIC_SIZE:]
+        command = ["pkeyutl", "-sign", "-rawin", "-keyform", "DER", "-inkey", key, "-in", text]
+        return openssl(*command).hex(), public.hex()
+
+
+def main() -> None:
+    secret = os.environ["SIGNING_SECRET"].strip()
+    need(len(secret) >= SHORTEST_SECRET and len(set(secret)) > 20, "SIGNING_SECRET is missing or too simple")
+    unsigned = UPDATE / "recipe"
+    recipe = unsigned.read_text()
+    check(recipe)
+    signature, public = sign(recipe, secret)
+    (UPDATE / "latest").write_text(f"{signature}\n{recipe}")
+    unsigned.unlink()
+    print(f"signed version {version_of(recipe)} with the key {public}")
+
+
+if __name__ == "__main__":
+    main()
