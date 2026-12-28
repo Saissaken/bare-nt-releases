@@ -16,7 +16,7 @@ from pathlib import Path
 UPDATE = Path("update")
 MAY_CHANGE = re.compile(r"LICENSES\.md|update/(recipe|[0-9a-f]{40})")
 OURS = re.compile(r"\b([0-9a-f]{40}) \d+ \d+ (\d+) update$", re.MULTILINE)
-LINE = re.compile(r"(xml|piece|base) [0-9a-f]{40} \d+ \d+ \d+ (update|iso \d+|rebuild [0-9a-f]{40} \d+ \d+ \d+ update)")
+LINE = re.compile(r"(xml|piece|base) [0-9a-f]{40} \d+ \d+ \d+ (update|kept|iso \d+|rebuild [0-9a-f]{40} \d+ \d+ \d+ update)")
 ISO = "https://software-static.download.prss.microsoft.com/"
 SHORTEST_SECRET = 60  # letters
 HOUR = 3600
