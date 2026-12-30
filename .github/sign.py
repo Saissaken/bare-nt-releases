@@ -11,7 +11,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 from pathlib import Path
 
 UPDATE = Path("update")
@@ -26,7 +25,9 @@ ISO = "https://software-static.download.prss.microsoft.com/"
 # Where the fixes of the month come from
 PATCH = re.compile(r"patch https://([a-z0-9-]+\.)+(microsoft|windowsupdate)\.com/[A-Za-z0-9._/-]+\.msu")
 SHORTEST_SECRET = 60  # letters
-HOUR = 3600
+# Versions have the number 1, 2, 3 for people, plus this, so that they are higher than the dates of the first ones.
+FIRST = 30_000_000_000_000
+MOST_AHEAD = 100  # numbers that may be left out, such as those of versions that somebody took back
 DER_PRIVATE = bytes.fromhex("302e020100300506032b657004220420")  # what comes before an Ed25519 private key
 DER_PUBLIC_SIZE = 12  # and before a public one
 
@@ -65,9 +66,9 @@ def check(recipe: str) -> None:
 
     latest = UPDATE / "latest"
     before = latest.read_text() if latest.exists() else ""
-    now = time.strftime("%Y%m%d%H%M%S", time.gmtime(time.time() + HOUR))
-    need(version_of(recipe) <= int(now), "its version is in the future, so no later one could replace it")
-    need(not before or version_of(recipe) > version_of(before), "it is not newer than the last one")
+    last = max(version_of(before) if before else 0, FIRST)
+    need(version_of(recipe) > last, "it is not newer than the last one")
+    need(version_of(recipe) <= last + MOST_AHEAD, "its number is too high, and no lower one could come after it")
 
     sizes = {name: int(size) for name, size in OURS.findall(recipe)}
     files = {path.name: path.stat().st_size for path in UPDATE.iterdir() if path.name not in ("latest", "recipe")}
