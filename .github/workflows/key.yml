@@ -1,0 +1,22 @@
+# Shows the public half of the key, which goes into every image. A push to the `key` branch starts it.
+name: Public key
+
+on:
+  push:
+    branches: [key]
+
+permissions:
+  contents: read
+
+jobs:
+  key:
+    if: github.repository == 'Saissaken/bare-nt-releases'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - run: python3 -I .github/sign.py key
+        env:
+          SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}

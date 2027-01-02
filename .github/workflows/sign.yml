@@ -1,0 +1,36 @@
+# Signs the version in the `candidate` branch, and puts it in `nightly`, where the USB sticks in that
+# channel look for updates. `main` has the stable channel: versions that were in `nightly` before, already signed.
+# Only pushes to this repository start it. Pull requests never do, so nobody else gets near the key.
+name: Sign
+
+on:
+  push:
+    branches: [candidate]
+
+permissions:
+  contents: write
+
+concurrency: sign
+
+jobs:
+  sign:
+    if: github.repository == 'Saissaken/bare-nt-releases'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: candidate
+          fetch-depth: 0
+      # The script comes from main, and not from what it is about to check.
+      - run: git show origin/main:.github/sign.py > "$RUNNER_TEMP/sign.py"
+      - run: python3 -I "$RUNNER_TEMP/sign.py"
+        env:
+          SIGNING_SECRET: ${{ secrets.SIGNING_SECRET }}
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add --all
+          # A single commit without a past: old versions leave nothing behind.
+          commit=$(git commit-tree -m "$(git log -1 --format=%s)" "$(git write-tree)")
+          git push --force-with-lease=nightly:origin/nightly origin "$commit:refs/heads/nightly"
